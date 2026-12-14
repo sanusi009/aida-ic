@@ -1,0 +1,13 @@
+{
+  "circuit": "rc_lowpass",
+  "components": {
+    "resistance_ohms": 20000,
+    "capacitance_f": 1.59e-8
+  },
+  "requirements": {
+    "cutoff_frequency_hz": {
+      "minimum": 490,
+      "maximum": 510
+    }
+  }
+}
