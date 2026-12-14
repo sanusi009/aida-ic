@@ -243,3 +243,34 @@ def test_cli_rejects_nonpositive_spec_components(
 
     assert error.value.code == 2
     assert not output_dir.exists()
+
+
+@pytest.mark.parametrize("circuit", ["unsupported", None])
+def test_cli_rejects_wrong_or_missing_circuit(tmp_path, monkeypatch, capsys, circuit):
+    spec = {
+        "components": {
+            "resistance_ohms": 20000,
+            "capacitance_f": 1.59e-8,
+        },
+        "requirements": {
+            "cutoff_frequency_hz": {"minimum": 490, "maximum": 510}
+        },
+    }
+    if circuit is not None:
+        spec["circuit"] = circuit
+
+    spec_path = tmp_path / "invalid-circuit.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    output_dir = tmp_path / "run"
+
+    monkeypatch.setattr(
+        sys, "argv",
+        ["spice_runner", "--spec", str(spec_path), "--output-dir", str(output_dir)],
+    )
+
+    with pytest.raises(SystemExit) as error:
+        main()
+
+    assert error.value.code == 2
+    assert "circuit must be 'rc_lowpass'" in capsys.readouterr().err
+    assert not output_dir.exists()

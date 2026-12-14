@@ -152,6 +152,9 @@ def main() -> None:
             with args.spec.open(encoding="utf-8") as spec_file:
                 spec = json.load(spec_file)
 
+            if not isinstance(spec, dict) or spec.get("circuit") != "rc_lowpass":
+                raise ValueError("circuit must be 'rc_lowpass'")
+
             resistance_ohms = float(spec["components"]["resistance_ohms"])
             capacitance_f = float(spec["components"]["capacitance_f"])
             cutoff_spec = spec["requirements"]["cutoff_frequency_hz"]
