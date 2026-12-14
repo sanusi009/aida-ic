@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from simulator.metrics import cutoff_frequency_hz, cutoff_meets_spec, interpolate_db, read_ac_data
-from simulator.spice_runner import SpiceRunner,main
+from simulator.spice_runner import SpiceRunner, load_rc_spec, main, run_rc_spec
 
 
 def test_read_ac_data_skips_header_and_parses_ngspice_wrdata(tmp_path):
@@ -274,3 +274,49 @@ def test_cli_rejects_wrong_or_missing_circuit(tmp_path, monkeypatch, capsys, cir
     assert error.value.code == 2
     assert "circuit must be 'rc_lowpass'" in capsys.readouterr().err
     assert not output_dir.exists()
+
+
+def test_load_rc_spec_returns_component_values_and_limits(tmp_path):
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps({
+        "circuit": "rc_lowpass",
+        "components": {"resistance_ohms": 20000, "capacitance_f": 1.59e-8},
+        "requirements": {
+            "cutoff_frequency_hz": {"minimum": 490, "maximum": 510}
+        },
+    }), encoding="utf-8")
+
+    assert load_rc_spec(spec_path) == (20000.0, 1.59e-8, 490.0, 510.0)
+
+
+@pytest.mark.skipif(shutil.which("ngspice") is None, reason="ngspice is not installed")
+@pytest.mark.parametrize(
+    "minimum, maximum, expected",
+    [(490, 510, True), (600, 700, False)],
+)
+def test_run_rc_spec_returns_simulation_and_verdict(
+    tmp_path, minimum, maximum, expected
+):
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps({
+        "circuit": "rc_lowpass",
+        "components": {
+            "resistance_ohms": 20000,
+            "capacitance_f": 1.59e-8,
+        },
+        "requirements": {
+            "cutoff_frequency_hz": {"minimum": minimum, "maximum": maximum}
+        },
+    }), encoding="utf-8")
+
+    result, passed = run_rc_spec(spec_path, tmp_path / "run")
+
+    assert result.simulated_cutoff_hz == pytest.approx(500.68, abs=0.1)
+    assert passed is expected
+    assert result.netlist_path.is_file()
+    summary = json.loads((tmp_path / "run" / "result.json").read_text(encoding="utf-8"))
+    assert summary["summary_version"] == 1
+    assert summary["circuit"] == "rc_lowpass"
+    assert summary["cutoff_passed"] is expected
+    assert summary["min_cutoff_hz"] == minimum
+    assert summary["max_cutoff_hz"] == maximum

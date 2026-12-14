@@ -122,6 +122,66 @@ class SpiceRunner:
         return value
 
 
+def load_rc_spec(path: Path) -> tuple[float, float, float, float]:
+    with path.open(encoding="utf-8") as spec_file:
+        spec = json.load(spec_file)
+
+    if not isinstance(spec, dict) or spec.get("circuit") != "rc_lowpass":
+        raise ValueError("circuit must be 'rc_lowpass'")
+
+    components = spec["components"]
+    cutoff = spec["requirements"]["cutoff_frequency_hz"]
+
+    return (
+        float(components["resistance_ohms"]),
+        float(components["capacitance_f"]),
+        float(cutoff["minimum"]),
+        float(cutoff["maximum"]),
+    )
+
+
+def run_rc_spec(
+    spec_path: Path, output_dir: str | Path
+) -> tuple[RcLowPassResult, bool]:
+    resistance, capacitance, minimum, maximum = load_rc_spec(spec_path)
+
+    cutoff_meets_spec(minimum, minimum, maximum)
+    result = SpiceRunner().run_rc_lowpass(
+        resistance_ohms=resistance,
+        capacitance_f=capacitance,
+        output_dir=output_dir,
+    )
+    passed = cutoff_meets_spec(result.simulated_cutoff_hz, minimum, maximum)
+    write_rc_summary(result, minimum, maximum, passed)
+    return result, passed
+
+
+def write_rc_summary(
+    result: RcLowPassResult,
+    minimum: float | None,
+    maximum: float | None,
+    passed: bool | None,
+) -> Path:
+    summary = {
+        "summary_version": 1,
+        "circuit": "rc_lowpass",
+        "resistance_ohms": result.resistance_ohms,
+        "capacitance_f": result.capacitance_f,
+        "theoretical_cutoff_hz": result.theoretical_cutoff_hz,
+        "simulated_cutoff_hz": result.simulated_cutoff_hz,
+        "gain_at_1khz_db": result.gain_at_1khz_db,
+        "min_cutoff_hz": minimum,
+        "max_cutoff_hz": maximum,
+        "cutoff_passed": passed,
+        "netlist_path": str(result.netlist_path),
+        "data_path": str(result.data_path),
+        "log_path": str(result.log_path),
+    }
+    summary_path = result.netlist_path.parent / "result.json"
+    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return summary_path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Simulate an RC low-pass filter.")
     parser.add_argument(
@@ -149,17 +209,12 @@ def main() -> None:
 
     if args.spec is not None:
         try:
-            with args.spec.open(encoding="utf-8") as spec_file:
-                spec = json.load(spec_file)
-
-            if not isinstance(spec, dict) or spec.get("circuit") != "rc_lowpass":
-                raise ValueError("circuit must be 'rc_lowpass'")
-
-            resistance_ohms = float(spec["components"]["resistance_ohms"])
-            capacitance_f = float(spec["components"]["capacitance_f"])
-            cutoff_spec = spec["requirements"]["cutoff_frequency_hz"]
-            minimum_cutoff_hz = float(cutoff_spec["minimum"])
-            maximum_cutoff_hz = float(cutoff_spec["maximum"])
+            (
+                resistance_ohms,
+                capacitance_f,
+                minimum_cutoff_hz,
+                maximum_cutoff_hz,
+            ) = load_rc_spec(args.spec)
         except (OSError, KeyError, TypeError, ValueError) as error:
             parser.error(f"Invalid spec file '{args.spec}': {error}")
 
@@ -198,22 +253,9 @@ def main() -> None:
         )
         print(f"Cutoff specification: {'PASS' if passed else 'FAIL'}")
 
-    summary = {
-        "resistance_ohms": result.resistance_ohms,
-        "capacitance_f": result.capacitance_f,
-        "theoretical_cutoff_hz": result.theoretical_cutoff_hz,
-        "simulated_cutoff_hz": result.simulated_cutoff_hz,
-        "gain_at_1khz_db": result.gain_at_1khz_db,
-        "min_cutoff_hz": minimum_cutoff_hz,
-        "max_cutoff_hz": maximum_cutoff_hz,
-        "cutoff_passed": passed,
-        "netlist_path": str(result.netlist_path),
-        "data_path": str(result.data_path),
-        "log_path": str(result.log_path),
-    }
-
-    summary_path = result.netlist_path.parent / "result.json"
-    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    summary_path = write_rc_summary(
+        result, minimum_cutoff_hz, maximum_cutoff_hz, passed
+    )
     print(f"Summary: {summary_path}")
 
 
